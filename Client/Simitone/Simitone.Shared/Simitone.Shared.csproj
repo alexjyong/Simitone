@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.4" />
+    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.1" />
     
     <!-- Eto.Forms core - platform backends loaded at runtime -->
     <PackageReference Include="Eto.Forms" Version="2.8.4" />

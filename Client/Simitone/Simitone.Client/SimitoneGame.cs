@@ -105,7 +105,8 @@ namespace Simitone.Client
         /// </summary>
         protected override void Initialize()
         {
-
+            GameScreen.MainWindow = Window;
+            MouseInputPump.Poll();
             var settings = GlobalSettings.Default;
             if (FSOEnvironment.DPIScaleFactor != 1 || FSOEnvironment.SoftwareDepth)
             {
@@ -351,10 +352,28 @@ namespace Simitone.Client
         /// UnloadContent will be called once per game and is the place to unload
         /// all content.
         /// </summary>
+        private int _fpsFrames;
+        private double _fpsElapsed;
+
         protected override void Draw(GameTime gameTime)
         {
+            MouseInputPump.Poll();
             base.Draw(gameTime);
             TestMode.AfterDraw(GraphicsDevice);
+
+            var fpsLog = Environment.GetEnvironmentVariable("SIMITONE_FPSLOG");
+            if (!string.IsNullOrEmpty(fpsLog))
+            {
+                _fpsFrames++;
+                _fpsElapsed += gameTime.ElapsedGameTime.TotalSeconds;
+                if (_fpsElapsed >= 1.0)
+                {
+                    System.IO.File.AppendAllText(fpsLog,
+                        $"FRAMES fps={_fpsFrames / _fpsElapsed:F1} gpu=\n");
+                    _fpsFrames = 0;
+                    _fpsElapsed = 0;
+                }
+            }
         }
 
         protected override void UnloadContent()

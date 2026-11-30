@@ -10,12 +10,35 @@
     <FileAlignment>512</FileAlignment>
     <!-- Suppress NU1605 (package downgrade) errors from FreeSO submodule dependencies -->
     <NoWarn>$(NoWarn);NU1605</NoWarn>
-    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <!-- run on any newer installed runtime (e.g. .NET 10 on macOS) -->
+    <RollForward>Major</RollForward>
+    <!-- macOS needs the Eto/MonoMac and SDL2/OpenAL native assemblies copied next to the app -->
+    <CopyLocalLockFileAssemblies Condition="$([MSBuild]::IsOSPlatform('OSX'))">true</CopyLocalLockFileAssemblies>
+    <CopyLocalLockFileAssemblies Condition="$([MSBuild]::IsOSPlatform('OSX')) != 'true'">false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <!-- macOS uses the MonoGame Native runtime (libmgruntime.dylib -> Metal) by default;
+       -p:UseMonoGameNative=false falls back to DesktopGL (OpenGL). Other desktop platforms always use DesktopGL. -->
+  <PropertyGroup>
+    <UseMonoGameNative Condition="'$(UseMonoGameNative)' == '' AND $([MSBuild]::IsOSPlatform('OSX'))">true</UseMonoGameNative>
+    <UseMonoGameNative Condition="'$(UseMonoGameNative)' == ''">false</UseMonoGameNative>
+    <MGPackageName>MonoGame.Framework.DesktopGL</MGPackageName>
+    <MGFrameworkDll>$(PkgMonoGame_Framework_DesktopGL)/lib/net8.0/MonoGame.Framework.dll</MGFrameworkDll>
+    <MGPackageName Condition="'$(UseMonoGameNative)' == 'true'">MonoGame.Framework.Native</MGPackageName>
+    <MGFrameworkDll>$(PkgMonoGame_Framework_Native)/lib/netstandard2.1/MonoGame.Framework.dll</MGFrameworkDll>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.4" />
+    <PackageReference Include="$(MGPackageName)" Version="3.8.6.1" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.11" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <None Include="Native/macos/libmgruntime.dylib">
+      <Link>libmgruntime.dylib</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
   </ItemGroup>
   
   <!-- Platform-specific Eto.Forms backends -->
@@ -24,8 +47,17 @@
   </ItemGroup>
   
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-    <PackageReference Include="Eto.Platform.Mac64" Version="2.8.4" />
+    <PackageReference Include="Eto.Platform.Mac64" Version="2.9.0" />
   </ItemGroup>
+
+  <!-- Eto.Mac64 bundles the .NET runtime into Simitone.app; build for the machine's own arch. -->
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <RuntimeIdentifiers>osx-x64;osx-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">osx-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-x64'">osx-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <MacSelfContained>false</MacSelfContained>
+  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\FreeSO\Other\libs\MSDFData\MSDFData.csproj" />
@@ -54,17 +86,36 @@
     <MakeDir Directories="$(OutputPath)Monogame/WindowsGL" />
     
     <ItemGroup>
-      <!-- MonoGame DesktopGL ships a net8.0 build that works with net9.0 -->
-      <MGDesktopGL Include="$(NuGetGlobalPackages)/monogame.framework.desktopgl/3.8.4/lib/net8.0/MonoGame.Framework.dll" />
-      
-      <ImageSharpDLL Include="$(NuGetGlobalPackages)/sixlabors.imagesharp/3.1.11/lib/net6.0/SixLabors.ImageSharp.dll" />
+      <!-- the runtime assembly for this platform (DesktopGL net8.0, or Native netstandard2.1 on macOS) -->
+      <MGFramework Include="$(MGFrameworkDll)" Condition="Exists('$(MGFrameworkDll)')" />
+      <MGFramework Include="$(NuGetGlobalPackages)/monogame.framework.desktopgl/3.8.6.1/lib/net8.0/MonoGame.Framework.dll"
+                   Condition="'@(MGFramework)' == '' AND '$(MGPackageName)' == 'MonoGame.Framework.DesktopGL'" />
+      <MGFramework Include="$(NuGetGlobalPackages)/monogame.framework.native/3.8.6.1/lib/netstandard2.1/MonoGame.Framework.dll"
+                   Condition="'@(MGFramework)' == '' AND '$(MGPackageName)' == 'MonoGame.Framework.Native'" />
+
+      <ImageSharpDLL Include="$(PkgSixLabors_ImageSharp)/lib/net6.0/SixLabors.ImageSharp.dll"
+                     Condition="Exists('$(PkgSixLabors_ImageSharp)/lib/net6.0/SixLabors.ImageSharp.dll')" />
+      <ImageSharpDLL Include="$(NuGetGlobalPackages)/sixlabors.imagesharp/3.1.11/lib/net6.0/SixLabors.ImageSharp.dll"
+                     Condition="'@(ImageSharpDLL)' == ''" />
     </ItemGroup>
     
-    <!-- Copy DesktopGL to subdirectories (for MonogameLinker assembly resolution) -->
-    <Copy SourceFiles="@(MGDesktopGL)" DestinationFolder="$(OutputPath)Monogame/Linux" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(MGDesktopGL)" DestinationFolder="$(OutputPath)Monogame/MacOS" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(MGDesktopGL)" DestinationFolder="$(OutputPath)Monogame/WindowsGL" SkipUnchangedFiles="true" />
+    <!-- Keep the runtime assembly in root for direct loading, plus subdirectories for MonogameLinker -->
+    <Copy SourceFiles="@(MGFramework)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(MGFramework)" DestinationFolder="$(OutputPath)Monogame/Linux" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(MGFramework)" DestinationFolder="$(OutputPath)Monogame/MacOS" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(MGFramework)" DestinationFolder="$(OutputPath)Monogame/WindowsGL" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(ImageSharpDLL)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- MonoGame on macOS treats "<exe dir>/../Resources" as the content root (the .app bundle layout),
+       so point a Resources directory at the flat output directory the shared layout produces. -->
+  <Target Name="LinkMacResources" AfterTargets="Build;Publish" Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <Copy SourceFiles="$(OutDir)Resources/Icon.bmp" DestinationFolder="$(OutDir)"
+          Condition="Exists('$(OutDir)Resources/Icon.bmp') AND !Exists('$(OutDir)Icon.bmp')" />
+    <!-- IconLoader P/Invokes "libSDL2.dylib"; MonoGame ships libSDL2-2.0.0.dylib -->
+    <Exec WorkingDirectory="$(OutDir)"
+          Command="ln -sfn libSDL2-2.0.0.dylib libSDL2.dylib &amp;&amp; rm -rf Resources &amp;&amp; ln -sfn . Resources &amp;&amp; rm -rf ../Resources &amp;&amp; ln -sfn &quot;$(MSBuildProjectDirectory)/$(OutDir.TrimEnd('/'))&quot; ../Resources"
+          StandardOutputImportance="low" />
   </Target>
 
   <!-- Exclude server executables and duplicate content from publish to avoid NETSDK1152 errors -->
